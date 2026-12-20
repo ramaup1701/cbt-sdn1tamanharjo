@@ -324,6 +324,7 @@
   </div>
 
   <script>
+
     // =========================================================================
     // 1. KONFIGURASI STATE & STORAGE DATABASE
     // =========================================================================
@@ -334,8 +335,8 @@
     const SYNC_QUEUE_KEY = 'CBT_SDN1_PENDING_SYNC_QUEUE_V4';
 
     // Konfigurasi Supabase (Isi URL & Anon Key dari Dashboard Supabase Anda)
-    const SUPABASE_URL = 'https://ddttulensbhofctvlcgp.supabase.co';
-    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRkdHR1bGVuc2Job2ZjdHZsY2dwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYyMjY4MDcsImV4cCI6MjExMTgwMjgwN30.2ZMmn2kyu9J8XJtty3ZAlmTV8nHN462y3398gp2jXHo';
+    const SUPABASE_URL = ''; // Aktifkan hanya setelah backend dan RLS diamankan.
+    const SUPABASE_ANON_KEY = ''; // Jangan menyimpan service_role key di browser.
     const AUTO_SAVE_INTERVAL_MS = 75000; // 75 detik (rekomendasi 60-90 detik untuk 100 siswa serentak)
     var supabaseClient = null;
     try {
@@ -901,10 +902,7 @@
       renderApp();
     };
 
-    function loadDatabase() 
-    loadDatabaseFromSupabase().then((ok) => {
-  if (ok && typeof renderApp === 'function') renderApp();
-});{
+    function loadDatabase() {
       let raw = null;
       try { raw = localStorage.getItem(DB_KEY); } catch (e) {}
       if (!raw) {
@@ -5267,23 +5265,6 @@
       }, 1000);
     }
 
-    function startAutoSaveInterval() {
-      clearInterval(autoSaveInterval);
-      autoSaveInterval = setInterval(() => {
-        if (!activeExamSession) return;
-        const sub = db.submissions.find(s => s.id === activeExamSession.submissionId);
-        if (sub) {
-          sub.integrityHash = computeSubmissionIntegrityHash(sub);
-          enqueueSyncPayload('EXAM_AUTOSAVE', {
-            key: `autosave_${sub.id}`,
-            submissionId: sub.id,
-            examId: sub.examId,
-            answers: sub.answers
-          });
-          if (isNetworkOnline) {
-            flushPendingSyncToServer(true);
-            syncSubmissionToSupabase(sub);
-            // =========================================================================
 // SINKRONISASI PENUH DATABASE <-> SUPABASE
 // =========================================================================
 let _supabaseSaveTimer = null;
@@ -5417,9 +5398,26 @@ async function syncAllToSupabase() {
   } catch (err) {
     console.warn('Gagal menyimpan ke Supabase:', err);
   }
+
+}
+    function startAutoSaveInterval() {
+      clearInterval(autoSaveInterval);
+      autoSaveInterval = setInterval(() => {
+        if (!activeExamSession) return;
+        const sub = db.submissions.find(s => s.id === activeExamSession.submissionId);
+        if (sub) {
+          sub.integrityHash = computeSubmissionIntegrityHash(sub);
+          enqueueSyncPayload('EXAM_AUTOSAVE', {
+            key: `autosave_${sub.id}`,
+            submissionId: sub.id,
+            examId: sub.examId,
+            answers: sub.answers
+          });
+          if (isNetworkOnline) {
+            flushPendingSyncToServer(true);
+            syncSubmissionToSupabase(sub);
 }
           }
-        }
       }, AUTO_SAVE_INTERVAL_MS);
     }
 
@@ -5715,6 +5713,7 @@ async function syncAllToSupabase() {
           flushPendingSyncToServer(true);
         }
         renderApp();
+        if (supabaseClient) loadDatabaseFromSupabase().then(ok => { if (ok) renderApp(); });
       } catch (err) {
         console.error('Gagal menginisialisasi aplikasi:', err);
         const root = document.getElementById('app-root');
@@ -5726,6 +5725,7 @@ async function syncAllToSupabase() {
         }
       }
     });
-  </script>
+  
+</script>
 </body>
 </html>
