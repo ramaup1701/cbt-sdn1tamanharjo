@@ -879,9 +879,10 @@
       };
     }
 
-    function saveDatabase() {
-      try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
-    }
+  function saveDatabase() {
+  try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
+  scheduleSupabaseSync();
+}
 
     window.applySavedTheme = function applySavedTheme() {
       try {
@@ -900,7 +901,10 @@
       renderApp();
     };
 
-    function loadDatabase() {
+    function loadDatabase() 
+    loadDatabaseFromSupabase().then((ok) => {
+  if (ok && typeof renderApp === 'function') renderApp();
+});{
       let raw = null;
       try { raw = localStorage.getItem(DB_KEY); } catch (e) {}
       if (!raw) {
@@ -5279,6 +5283,141 @@
           if (isNetworkOnline) {
             flushPendingSyncToServer(true);
             syncSubmissionToSupabase(sub);
+            // =========================================================================
+// SINKRONISASI PENUH DATABASE <-> SUPABASE
+// =========================================================================
+let _supabaseSaveTimer = null;
+
+function scheduleSupabaseSync() {
+  if (!supabaseClient) return;
+  clearTimeout(_supabaseSaveTimer);
+  _supabaseSaveTimer = setTimeout(syncAllToSupabase, 800);
+}
+
+async function loadDatabaseFromSupabase() {
+  if (!supabaseClient) return false;
+  try {
+    const [
+      { data: users },
+      { data: exams },
+      { data: questions },
+      { data: submissions },
+      { data: settings }
+    ] = await Promise.all([
+      supabaseClient.from('users').select('*'),
+      supabaseClient.from('exams').select('*'),
+      supabaseClient.from('questions').select('*'),
+      supabaseClient.from('submissions').select('*'),
+      supabaseClient.from('school_settings').select('*').eq('id', 'default').maybeSingle()
+    ]);
+
+    if (Array.isArray(users) && users.length > 0) {
+      db.users = users.map(u => ({
+        id: u.id, authorCode: u.author_code || '', username: u.username, password: u.password,
+        role: u.role, name: u.name, nip: u.nip || '', nisn: u.nisn || '', kelas: u.kelas || '',
+        assignedClass: u.assigned_class || '', subject: u.subject || '',
+        mustChangePassword: Boolean(u.must_change_password), deviceId: u.device_id || '',
+        deviceInfo: u.device_info || null, lastLoginTime: u.last_login_time || '',
+        lastLoginDate: u.last_login_date || '', online: Boolean(u.online)
+      }));
+    }
+
+    if (Array.isArray(exams)) {
+      db.exams = exams.map(ex => ({
+        id: ex.id, title: ex.title, subject: ex.subject, targetClass: ex.target_class || 'ALL',
+        durationMinutes: ex.duration_minutes || 60, token: ex.token, status: ex.status || 'AKTIF',
+        isRemedial: Boolean(ex.is_remedial), randomizeQuestions: Boolean(ex.randomize_questions),
+        randomizeOptions: Boolean(ex.randomize_options), creatorId: ex.creator_id || '',
+        creatorName: ex.creator_name || '', collaborators: ex.collaborators || [],
+        collabRequests: ex.collab_requests || [], date: ex.date || '',
+        startTime: ex.start_time || '', endTime: ex.end_time || ''
+      }));
+    }
+
+    if (Array.isArray(questions)) {
+      db.questions = questions.map(q => ({
+        id: q.id, examId: q.exam_id, type: q.type, text: q.text, options: q.options || [],
+        pairs: q.pairs || [], correctAnswer: q.correct_answer, score: Number(q.score || 10),
+        image: q.image || '', video: q.video || '', audio: q.audio || '',
+        creatorId: q.creator_id || '', creatorName: q.creator_name || '', authorCode: q.author_code || ''
+      }));
+    }
+
+    if (Array.isArray(submissions)) {
+      db.submissions = submissions.map(s => ({
+        id: s.id, examId: s.exam_id, studentId: s.student_id, studentName: s.student_name,
+        studentClass: s.student_class, answers: s.answers || {}, manualScores: s.manual_scores || {},
+        autoScore: Number(s.auto_score || 0), totalMaxScore: Number(s.total_max_score || 100),
+        finalScore: Number(s.final_score || 0), status: s.status || 'MENGERJAKAN',
+        released: Boolean(s.released), violations: Number(s.violations || 0),
+        extraTolerance: Number(s.extra_tolerance || 0), locked: Boolean(s.locked),
+        securityLogs: s.security_logs || [], integrityHash: s.integrity_hash || '',
+        startedAt: s.started_at || null, finishedAt: s.finished_at || null, deviceId: s.device_id || ''
+      }));
+    }
+
+    if (settings) {
+      if (settings.school_info) db.schoolInfo = settings.school_info;
+      if (settings.master_classes) db.masterClasses = settings.master_classes;
+      if (settings.master_subjects) db.masterSubjects = settings.master_subjects;
+      if (settings.berita_acara) db.beritaAcara = settings.berita_acara;
+    }
+
+    try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch (e) {}
+    return true;
+  } catch (err) {
+    console.warn('Gagal menarik data dari Supabase:', err);
+    return false;
+  }
+}
+
+async function syncAllToSupabase() {
+  if (!supabaseClient) return;
+  try {
+    if (Array.isArray(db.users) && db.users.length > 0) {
+      await supabaseClient.from('users').upsert(db.users.map(u => ({
+        id: u.id, author_code: u.authorCode || null, username: u.username, password: u.password,
+        role: u.role, name: u.name, nip: u.nip || null, nisn: u.nisn || null, kelas: u.kelas || null,
+        assigned_class: u.assignedClass || null, subject: u.subject || null,
+        must_change_password: Boolean(u.mustChangePassword), device_id: u.deviceId || null,
+        device_info: u.deviceInfo || null, last_login_time: u.lastLoginTime || null,
+        last_login_date: u.lastLoginDate || null, online: Boolean(u.online),
+        updated_at: new Date().toISOString()
+      })), { onConflict: 'id' });
+    }
+
+    if (Array.isArray(db.exams) && db.exams.length > 0) {
+      await supabaseClient.from('exams').upsert(db.exams.map(ex => ({
+        id: ex.id, title: ex.title, subject: ex.subject, target_class: ex.targetClass || 'ALL',
+        duration_minutes: Number(ex.durationMinutes || 60), token: ex.token, status: ex.status || 'AKTIF',
+        is_remedial: Boolean(ex.isRemedial), randomize_questions: Boolean(ex.randomizeQuestions),
+        randomize_options: Boolean(ex.randomizeOptions), creator_id: ex.creatorId || null,
+        creator_name: ex.creatorName || null, collaborators: ex.collaborators || [],
+        collab_requests: ex.collabRequests || [], date: ex.date || null,
+        start_time: ex.startTime || null, end_time: ex.endTime || null,
+        updated_at: new Date().toISOString()
+      })), { onConflict: 'id' });
+    }
+
+    if (Array.isArray(db.questions) && db.questions.length > 0) {
+      await supabaseClient.from('questions').upsert(db.questions.map(q => ({
+        id: q.id, exam_id: q.examId, type: q.type, text: q.text, options: q.options || [],
+        pairs: q.pairs || [], correct_answer: q.correctAnswer, score: Number(q.score || 10),
+        image: q.image || '', video: q.video || '', audio: q.audio || '',
+        creator_id: q.creatorId || null, creator_name: q.creatorName || null,
+        author_code: q.authorCode || null, updated_at: new Date().toISOString()
+      })), { onConflict: 'id' });
+    }
+
+    await supabaseClient.from('school_settings').upsert({
+      id: 'default', school_info: db.schoolInfo || {}, master_classes: db.masterClasses || [],
+      master_subjects: db.masterSubjects || [], berita_acara: db.beritaAcara || {},
+      updated_at: new Date().toISOString()
+    }, { onConflict: 'id' });
+  } catch (err) {
+    console.warn('Gagal menyimpan ke Supabase:', err);
+  }
+}
           }
         }
       }, AUTO_SAVE_INTERVAL_MS);
